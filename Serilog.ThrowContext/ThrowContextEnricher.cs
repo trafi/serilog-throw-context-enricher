@@ -34,7 +34,12 @@ namespace Serilog.ThrowContext
         private static void CurrentDomain_FirstChanceException(object sender, FirstChanceExceptionEventArgs e)
         {
             var exceptionContexts = ConditionalWeakTable.GetOrCreateValue(e.Exception);
-            exceptionContexts.Add((LogContext.Clone(), ExecutionContext.Capture()));
+            var context = (LogContext.Clone(), ExecutionContext.Capture());
+
+            lock (exceptionContexts)
+            {
+                exceptionContexts.Add(context);
+            }
         }
 
         public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
@@ -62,8 +67,15 @@ namespace Serilog.ThrowContext
 
             while (exception != null)
             {
-                if (ConditionalWeakTable.TryGetValue(exception, out List<(ILogEventEnricher EnricherContext, ExecutionContext ExecutionContext)> contexts))
+                if (ConditionalWeakTable.TryGetValue(exception, out List<(ILogEventEnricher EnricherContext, ExecutionContext ExecutionContext)> exceptionContexts))
                 {
+                    (ILogEventEnricher EnricherContext, ExecutionContext ExecutionContext)[] contexts;
+
+                    lock (exceptionContexts)
+                    {
+                        contexts = exceptionContexts.ToArray();
+                    }
+
                     foreach (var context in contexts)
                     {
                         // ExecutionContext is only needed to support framework's logger BeginScope (Serilog.Extensions.Logging)
